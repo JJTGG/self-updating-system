@@ -1,46 +1,81 @@
 # Self-Updating System
 
-A configurable, continuously updating data pipeline with automated tests, CI/CD, changelog automation, and bounded self-repair.
+A reusable, deterministic JSON update and recovery engine. It runs locally or in
+automation without requiring an AI provider, a paid API, or any third-party
+runtime dependency. This is a development release (0.2.0), not a production SLA.
 
-## What it does
+## Start here
 
-1. Fetches data from `DATA_SOURCE_URL` every 30 minutes using GitHub Actions.
-2. Validates and normalizes the response.
-3. Writes a timestamped snapshot and a stable `data/latest.json`.
-4. Runs the full test suite before deployment.
-5. Appends a structured entry to `CHANGELOG.md`.
-6. On failure, opens a GitHub Issue containing diagnostics; optionally generates a repair PR via the `self-repair` workflow.
+Python 3.10+:
 
-## Honest scope
-
-- The system can run on a schedule indefinitely **while the repository, runner, secrets, and external source remain healthy**.
-- GitHub disables public-repository scheduled workflows after 60 days without repository activity; use a private repo, periodic commits/releases, or an external scheduler if uninterrupted operation is critical.
-- "Zero bugs" is enforced as a quality gate, not a mathematical guarantee.
-- Automated repair creates a reviewed pull request; it does not force-push unreviewed changes to `main`.
-
-## Setup
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-pytest
-python -m app.run_once
+```sh
+python -m unittest discover -s tests -v
+python -m selfupdate --file examples/repository.json --state-dir .demo
+python -m selfupdate --file examples/repository.json --state-dir .demo
 ```
 
-## Required repository secrets
+The first command validates the engine; the two updates report `updated` and
+`unchanged`. Local source data is a fixture, never a fallback for a failed live
+source. Optionally install the SDK with `pip install .`.
 
-| Secret | Purpose |
-|---|---|
-| `DATA_SOURCE_URL` | JSON API endpoint to fetch |
-| `GITHUB_TOKEN` | Automatically provided by Actions; needs `issues: write` and `contents: write` |
-| `OPENAI_API_KEY` | Optional; enables LLM-assisted repair PRs |
+## Configure a live JSON source
 
-## Configuration
+Edit `config/engine.json` for field types, timeout, response-byte cap, retry
+budget, retention and output location. The default schema expects GitHub-style
+repository metadata. The old `config/system.json` is retained as historical
+configuration and is not read by the new engine.
 
-Edit `config/system.json` to change the schedule, output paths, validation rules, and repair behavior.
+```sh
+export DATA_SOURCE_URL=https://api.github.com/repos/github/docs
+python -m selfupdate
+```
 
-## Deployment
+This URL is an example, not a silently selected default. For GitHub Actions,
+set repository variable `DATA_SOURCE_URL`, or a repository secret of the same
+name when the URL itself is sensitive. A secret overrides a variable. **Only
+configure data authorized for public publication**: the workflow commits the
+validated payload to this public repository. Never embed a credential in
+payloads, URLs or examples; this release does not implement credential-bearing
+HTTP source adapters. Source URLs are trusted operator configuration, not
+user-submitted input; HTTPS only, no redirects. A hosted multi-tenant deployment
+needs network-level egress allowlisting and tenant isolation.
 
-The default deployment target is GitHub Pages. The deploy workflow publishes `site/` after tests pass. Replace `.github/workflows/deploy.yml` for Vercel, Fly.io, Render, or another target.
+Without a source, the scheduler explicitly reports that fetching is inactive;
+the standalone CLI returns a sanitized configuration failure. No fabricated
+data is written and no incident is opened merely because a source is absent.
+Schedules can be changed only in `.github/workflows/update.yml`.
+
+## SDK
+
+```python
+from selfupdate import Engine, FileSource, FileState, object_fields
+
+engine = Engine(
+    FileSource("examples/repository.json"),
+    object_fields({"full_name": "string", "html_url": "string"}),
+    FileState(".demo", retention=20),
+)
+print(engine.run())
+```
+
+Implement `Source.fetch()` for a custom adapter and a validator callable that
+raises `UpdateError`. See [architecture and operations](docs/ENGINE.md).
+
+## Recovery and integrations
+
+- Transient source errors are retried within a fixed attempt budget.
+- Invalid payloads and exhausted retries preserve the last known good data.
+- Canonical hashes identify changes; identical data causes no write or commit.
+- Atomic latest publication and immutable content-addressed snapshots permit
+  operator-triggered restoration:
+  `python -m selfupdate --restore SHA256`.
+- Scheduled workflow maintains one active bot incident and resolves it following
+  a successful configured run.
+- The recovery diagnostics workflow is manually triggered, read-only, and
+  never creates code commits or repair PRs. AI-assisted patch generation is
+  deliberately deferred.
+- Optional Pages publication: configure GitHub Pages to use Actions and set
+  repository variable `ENABLE_PAGES=true`. Only latest validated JSON is deployed.
+
+The scheduler is best-effort; uptime, external HTTP behavior, and GitHub
+configuration are outside the engine's control.
