@@ -1,53 +1,105 @@
 name: Scheduled update
-
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
-
-permissions:
-  contents: write
-  issues: write
-
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/update.yml"
+      - "selfupdate/**"
+      - "config/engine.json"
+permissions: {}
 concurrency:
   group: self-updating-system
   cancel-in-progress: false
-
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      configured: ${{ steps.source.outputs.configured }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - name: Fetch and update
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Identify configuration
+        id: source
         env:
-          DATA_SOURCE_URL: ${{ secrets.DATA_SOURCE_URL }}
-        run: python -m app.run_once
-      - name: Run tests
-        run: pytest -q
-      - name: Commit updated data and changelog
+          SOURCE_MODE: ${{ vars.DATA_SOURCE_MODE }}
+          CUSTOM_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
+        run: |
+          case "$SOURCE_MODE" in
+            disabled) echo "configured=false" >> "$GITHUB_OUTPUT"; echo "::notice::Scheduled fetching is disabled." ;;
+            custom-public)
+              if [ -z "$CUSTOM_URL" ]; then
+                echo "configured=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::Custom public source is not configured."
+              else
+                echo "configured=true" >> "$GITHUB_OUTPUT"
+              fi ;;
+            ""|demo) echo "configured=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unknown source mode"; exit 1 ;;
+          esac
+      - name: Fetch and update
+        if: steps.source.outputs.configured == 'true'
+        env:
+          SOURCE_MODE: ${{ vars.DATA_SOURCE_MODE }}
+          CUSTOM_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
+        run: |
+          if [ "$SOURCE_MODE" = custom-public ]; then
+            export DATA_SOURCE_URL="$CUSTOM_URL"
+          else
+            export DATA_SOURCE_URL="https://api.github.com/repos/github/docs"
+          fi
+          python -m selfupdate
+      - name: Publish data
+        if: steps.source.outputs.configured == 'true'
         run: |
           git config user.name "self-updating-bot"
           git config user.email "actions@github.com"
-          git add data CHANGELOG.md
-          if git diff --staged --quiet; then
-            echo "No changes"
-          else
-            git commit -m "chore: automated data update [skip ci]"
+          git add data
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: publish validated data"
             git push
           fi
-      - name: Open failure issue
+      - name: Track failure incident
         if: failure()
         uses: actions/github-script@v7
         with:
           script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `Automated update failed: ${new Date().toISOString()}`,
-              body: `The scheduled update failed.\n\nRun: ${context.runId}\nPlease inspect logs and trigger the self-repair workflow.`,
-              labels: ["bug", "automated-repair"]
-            })
+            const title = "Scheduled update incident";
+            const args = {owner: context.repo.owner, repo: context.repo.repo};
+            const items = await github.paginate(github.rest.issues.listForRepo, {...args, state: "open", per_page: 100});
+            const existing = items.find(i => !i.pull_request && i.title === title && i.user?.login === "github-actions[bot]");
+            const body = "Latest failed run: " + context.serverUrl + "/" + context.payload.repository.full_name + "/actions/runs/" + context.runId + "\nSee logs for the sanitized error code. No automatic code modifications.";
+            if (existing) {
+              await github.rest.issues.update({...args, issue_number: existing.number, body});
+            } else {
+              await github.rest.issues.create({...args, title, body});
+            }
+      - name: Resolve incident
+        if: success() && steps.source.outputs.configured == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const args = {owner: context.repo.owner, repo: context.repo.repo};
+            const items = await github.paginate(github.rest.issues.listForRepo, {...args, state: "open", per_page: 100});
+            for (const i of items.filter(i => !i.pull_request && i.title === "Scheduled update incident" && i.user?.login === "github-actions[bot]")) {
+              await github.rest.issues.update({...args, issue_number: i.number, state: "closed"});
+            }
+  deploy:
+    needs: update
+    if: needs.update.outputs.configured == 'true' && vars.ENABLE_PAGES == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml

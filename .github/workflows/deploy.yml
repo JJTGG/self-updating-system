@@ -1,40 +1,32 @@
-name: CI/CD deploy
-
+name: Publish GitHub Pages
 on:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 jobs:
-  test:
+  publish:
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_PAGES == 'true'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: pytest -q
-
-  deploy:
-    needs: test
-    runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p site
-      - run: cp -r data site/ 2>/dev/null || true
-      - run: printf "<!doctype html><meta charset=utf-8><title>Self-Updating System</title><h1>Self-Updating System</h1><p>Latest data: <a href='data/latest.json'>latest.json</a></p>" > site/index.html
+        with:
+          ref: main
+          persist-credentials: false
+      - run: |
+          test -s data/latest.json
+          mkdir -p site/data
+          cp data/latest.json site/data/latest.json
+          printf '%s' '<!doctype html><meta charset="utf-8"><title>Self-Updating System</title><h1>Latest validated data</h1><a href="data/latest.json">JSON</a>' > site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v4
+        id: deployment
