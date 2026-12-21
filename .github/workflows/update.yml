@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: "17,47 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/update.yml"
+      - "selfupdate/**"
+      - "config/engine.json"
 permissions: {}
 concurrency:
   group: self-updating-system
@@ -27,19 +33,33 @@ jobs:
       - name: Identify configuration
         id: source
         env:
-          DATA_SOURCE_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
+          SOURCE_MODE: ${{ vars.DATA_SOURCE_MODE }}
+          CUSTOM_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
         run: |
-          if [ -z "$DATA_SOURCE_URL" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No data source configured. Scheduled fetching is inactive."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
+          case "$SOURCE_MODE" in
+            disabled) echo "configured=false" >> "$GITHUB_OUTPUT"; echo "::notice::Scheduled fetching is disabled." ;;
+            custom-public)
+              if [ -z "$CUSTOM_URL" ]; then
+                echo "configured=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::Custom public source is not configured."
+              else
+                echo "configured=true" >> "$GITHUB_OUTPUT"
+              fi ;;
+            ""|demo) echo "configured=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unknown source mode"; exit 1 ;;
+          esac
       - name: Fetch and update
         if: steps.source.outputs.configured == 'true'
         env:
-          DATA_SOURCE_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
-        run: python -m selfupdate
+          SOURCE_MODE: ${{ vars.DATA_SOURCE_MODE }}
+          CUSTOM_URL: ${{ secrets.DATA_SOURCE_URL || vars.DATA_SOURCE_URL }}
+        run: |
+          if [ "$SOURCE_MODE" = custom-public ]; then
+            export DATA_SOURCE_URL="$CUSTOM_URL"
+          else
+            export DATA_SOURCE_URL="https://api.github.com/repos/github/docs"
+          fi
+          python -m selfupdate
       - name: Publish data
         if: steps.source.outputs.configured == 'true'
         run: |
