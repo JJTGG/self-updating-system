@@ -30,19 +30,22 @@ export DATA_SOURCE_URL=https://api.github.com/repos/github/docs
 python -m selfupdate
 ```
 
-This URL is an example, not a silently selected default. For GitHub Actions,
-set repository variable `DATA_SOURCE_URL`, or a repository secret of the same
-name when the URL itself is sensitive. A secret overrides a variable. **Only
-configure data authorized for public publication**: the workflow commits the
+The repository scheduler defaults explicitly to this public demo endpoint.
+Set repository variable `DATA_SOURCE_MODE=disabled` to pause fetching, or
+`DATA_SOURCE_MODE=custom-public` to opt into a different public source via
+repository variable `DATA_SOURCE_URL` (or a secret of the same name for URL
+confidentiality). A secret overrides a variable only in custom-public mode.
+**Only configure data authorized for public publication**: the workflow commits the
 validated payload to this public repository. Never embed a credential in
 payloads, URLs or examples; this release does not implement credential-bearing
 HTTP source adapters. Source URLs are trusted operator configuration, not
 user-submitted input; HTTPS only, no redirects. A hosted multi-tenant deployment
 needs network-level egress allowlisting and tenant isolation.
 
-Without a source, the scheduler explicitly reports that fetching is inactive;
-the standalone CLI returns a sanitized configuration failure. No fabricated
-data is written and no incident is opened merely because a source is absent.
+In disabled mode or custom-public mode with no source configured, the scheduler
+reports that fetching is inactive. The standalone CLI requires an explicit source
+and returns a sanitized configuration failure without one. No fabricated data is
+written and no incident is opened merely because a source is absent.
 Schedules can be changed only in `.github/workflows/update.yml`.
 
 ## SDK
