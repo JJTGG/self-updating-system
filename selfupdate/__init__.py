@@ -5,4 +5,7 @@ from .validation import object_fields
 from .state import FileState
 from .errors import UpdateError
 
-__all__ = ["Engine", "Result", "HTTPSource", "FileSource", "Source", "object_fields", "FileState", "UpdateError"]
+from .adapters import CSVSource, ProjectedSource
+from .inspection import IntegrityReport, inspect_state
+
+__all__ = ["Engine", "Result", "HTTPSource", "FileSource", "Source", "object_fields", "FileState", "UpdateError", "CSVSource", "ProjectedSource", "IntegrityReport", "inspect_state"]
