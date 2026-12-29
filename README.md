@@ -4,6 +4,31 @@ A reusable, deterministic JSON update and recovery engine. It runs locally or in
 automation without requiring an AI provider, a paid API, or any third-party
 runtime dependency. This is a development release (0.2.0), not a production SLA.
 
+## What is implemented
+
+| Capability | Current implementation |
+| --- | --- |
+| Sources | Explicit HTTPS JSON, local JSON and CSV adapters; key projection |
+| Validation | Typed and composable nested rules, bounded input |
+| Publication | Canonical hashes, atomic file state, optional transactional SQLite SDK backend |
+| Recovery | Content-addressed snapshots, schema-checked restoration, read-only integrity inspection |
+| Observability | In-process events and workflow incident handling |
+
+```mermaid
+flowchart LR
+    S[Source adapter] --> V[Validation]
+    V --> C[Canonical hash]
+    C --> B[State backend]
+    B --> L[Latest validated data]
+    B --> H[Immutable snapshots]
+    H --> R[Operator restoration]
+    V --> E[Outcome events]
+```
+
+The package manifest still identifies version **0.2.0**. Storage and event extensions are present in main; development branches must be assessed separately before calling them released. See [adapter and inspection documentation](docs/ADAPTERS.md) and [storage, validation and events](docs/STORAGE_EVENTS.md).
+
+[Scheduled update run 52368698042](https://github.com/JJTGG/self-updating-system/actions/runs/52368698042) succeeded at commit `a6c5318`, including tests, configuration identification, fetch/update, publication and incident resolution. Optional deployment was skipped. That is evidence for that scheduled run, not a guarantee of future reliability.
+
 ## Start here
 
 Python 3.10+:
